@@ -13,6 +13,7 @@ import (
 func initializeBuilders(db *gorm.DB) {
 	b := bigQueryBuilders{db}
 	db.ClauseBuilders["VALUES"] = b.buildValues
+	db.ClauseBuilders["SET"] = b.buildSet
 }
 
 type bigQueryBuilders struct {
@@ -56,6 +57,45 @@ func (b bigQueryBuilders) buildValues(c clause.Clause, builder clause.Builder) {
 		}
 	} else {
 		builder.WriteString("DEFAULT VALUES")
+	}
+}
+
+// buildSet renders UPDATE ... SET assignments, wrapping JSON-typed columns in PARSE_JSON(...).
+func (b bigQueryBuilders) buildSet(c clause.Clause, builder clause.Builder) {
+	set, ok := c.Expression.(clause.Set)
+	if !ok {
+		c.Build(builder)
+		return
+	}
+
+	// a custom builder replaces the whole clause, so the keyword must be written here
+	builder.WriteString("SET ")
+
+	if len(set) == 0 {
+		set.Build(builder)
+		return
+	}
+
+	columns := make([]clause.Column, len(set))
+	for idx, assignment := range set {
+		columns[idx] = assignment.Column
+	}
+	jsonCols := jsonColumnIndexes(builder, columns)
+
+	for idx, assignment := range set {
+		if idx > 0 {
+			builder.WriteByte(',')
+		}
+		builder.WriteQuoted(assignment.Column)
+		builder.WriteByte('=')
+
+		if jsonCols[idx] && !implementsGormValuer(assignment.Value) {
+			builder.WriteString("PARSE_JSON(")
+			writeValue(builder, assignment.Value)
+			builder.WriteByte(')')
+			continue
+		}
+		builder.AddVar(builder, assignment.Value)
 	}
 }
 

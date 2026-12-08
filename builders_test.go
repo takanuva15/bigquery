@@ -3,6 +3,7 @@ package bigquery
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 
@@ -181,4 +182,26 @@ func (suite *BuildersSuite) TestBuildValues() {
 		b.buildValues(clauseExpr, builder)
 		suite.Equal("DEFAULT VALUES", builder.String())
 	})
+}
+
+func (suite *BuildersSuite) TestBuildSetWrapsJSON() {
+	type rec struct {
+		ID   int64
+		Dest string `gorm:"type:json;serializer:json"`
+		Name string
+	}
+	db := &gorm.DB{Config: &gorm.Config{Dialector: Dialector{}}}
+	stmt := &gorm.Statement{DB: db, Clauses: map[string]clause.Clause{}}
+	sch, err := schema.Parse(&rec{}, &sync.Map{}, schema.NamingStrategy{})
+	suite.Require().NoError(err)
+	stmt.Schema = sch
+
+	set := clause.Set{
+		{Column: clause.Column{Name: "dest"}, Value: "[1]"},
+		{Column: clause.Column{Name: "name"}, Value: "x"},
+	}
+	bigQueryBuilders{db}.buildSet(clause.Clause{Expression: set}, stmt)
+	suite.True(strings.HasPrefix(stmt.SQL.String(), "SET "), stmt.SQL.String())
+	suite.Contains(stmt.SQL.String(), "PARSE_JSON(")
+	suite.Equal(1, strings.Count(stmt.SQL.String(), "PARSE_JSON("))
 }
